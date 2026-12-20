@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 课表 Widget 色板（深色） -->
+<resources>
+    <color name="w_card">#0D0D0F</color>
+    <color name="w_btn_bg">#FFFFFF</color>
+    <color name="w_btn_fg">#0D0D0F</color>
+    <color name="w_text">#FFFFFF</color>
+    <color name="w_text2">#B8BCC4</color>
+    <color name="w_text3">#707580</color>
+    <color name="w_nothing_red">#D71921</color>
+    <color name="w_dot_off">#2D2F36</color>
+    <color name="w_dot_past">#FFFFFF</color>
+</resources>

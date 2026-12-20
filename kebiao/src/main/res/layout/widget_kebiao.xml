@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1.20.6：外面包一层 FrameLayout。
+     RemoteViews 对「根 View」设置点击 PendingIntent 不生效，
+     所以真正的可点区域 wRoot 必须是子 View。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:id="@+id/wRoot"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_bg"
+        android:orientation="vertical"
+        android:padding="14dp">
+
+        <TextView
+            android:id="@+id/wTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="第10周 · 周四"
+            android:textColor="#8A8FA3"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/wMain"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="下节 13:50 · 高等数学"
+            android:textColor="#1B1F2A"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/wSub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="3-402 · 第5-6节 13:50-15:30"
+            android:textColor="#5B6172"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/wMore"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="今天还有 2 节课"
+            android:textColor="#A0A5B8"
+            android:textSize="11sp" />
+    </LinearLayout>
+</FrameLayout>

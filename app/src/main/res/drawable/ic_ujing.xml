@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  U净 简化图标（取自官方 App com.midea.vm.washer 的 launcher 图标 res/o-.png）
+  官方主色 #4643CE（蓝紫）；图案是一个开口向上的 U 形 + 右上角圆点。
+  这里用纯矢量重绘，去掉官方图标的渐变与阴影，只留轮廓，
+  与 Tgu 底栏其它图标的单色线性风格保持一致。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- U 形主体：上端平齐，底部圆弧收口 -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M5.2,4.6h3.1v7.6c0,1.9 1.5,3.4 3.7,3.4s3.7,-1.5 3.7,-3.4V4.6h3.1v7.7c0,3.6 -2.9,6.3 -6.8,6.3s-6.8,-2.7 -6.8,-6.3z" />
+    <!-- 右上角圆点 -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M18.6,2.4m-2.1,0a2.1,2.1 0,1 1,4.2 0a2.1,2.1 0,1 1,-4.2 0" />
+</vector>

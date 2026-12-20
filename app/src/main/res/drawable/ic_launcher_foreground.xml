@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 源课栈：开放书本 + 校园屋顶 + 连接节点 -->
+    <path android:fillColor="#FFFFFF" android:pathData="M18,59 L39,48 L54,54 L69,48 L90,59 L90,80 L69,70 L54,76 L39,70 L18,80 Z" />
+    <path android:fillColor="#D9F3FF" android:pathData="M22,61 L39,53 L51,58 L51,70 L39,65 L22,73 Z" />
+    <path android:fillColor="#BFE7FF" android:pathData="M57,58 L69,53 L86,61 L86,73 L69,65 L57,70 Z" />
+    <path android:fillColor="#FBBF24" android:pathData="M31,45 L54,27 L77,45 L72,49 L54,35 L36,49 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M50,35 h8 v13 h-8 z" />
+    <path android:fillColor="#7DD3FC" android:pathData="M30,26 L35,31 L30,36 L25,31 Z" />
+    <path android:fillColor="#7DD3FC" android:pathData="M78,26 L83,31 L78,36 L73,31 Z" />
+    <path android:fillColor="#FBBF24" android:pathData="M54,15 L59,20 L54,25 L49,20 Z" />
+</vector>
