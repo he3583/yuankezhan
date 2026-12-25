@@ -910,6 +910,116 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         reloadSettings()
     }
 
+    /**
+     * 拖动或编辑调整任意课表模块的上课时间（兼容手动课程与教务缓存课程）。
+     */
+    fun moveCourse(
+        course: com.fengkao.timetable.data.model.CourseBlock,
+        newDayOfWeek: Int,
+        newStartPeriod: Int,
+        newEndPeriod: Int,
+    ) = viewModelScope.launch {
+        val day = newDayOfWeek.coerceIn(1, 7)
+        val start = newStartPeriod.coerceAtLeast(1)
+        val end = newEndPeriod.coerceAtLeast(start)
+        if (course.dayOfWeek == day && course.startPeriod == start && course.endPeriod == end) return@launch
+
+        if (course.isCustom) {
+            val s = container.settings.first()
+            val match = s.customCourses.firstOrNull { it.toCourseBlock() == course }
+                ?: s.customCourses.firstOrNull {
+                    it.name == course.name && it.dayOfWeek == course.dayOfWeek &&
+                        it.startPeriod == course.startPeriod && it.endPeriod == course.endPeriod
+                } ?: return@launch
+            val updated = match.copy(dayOfWeek = day, startPeriod = start, endPeriod = end)
+            container.settings.replaceCustomCourse(match, updated)
+            reloadSettings()
+        } else {
+            val curSchedule = _state.value.schedule ?: return@launch
+            val idx = curSchedule.courses.indexOfFirst { it == course }
+                .takeIf { it >= 0 }
+                ?: curSchedule.courses.indexOfFirst { it.stableKey == course.stableKey }
+            if (idx < 0) return@launch
+            val updatedCourse = curSchedule.courses[idx].copy(
+                dayOfWeek = day,
+                startPeriod = start,
+                endPeriod = end,
+            )
+            val nextCourses = curSchedule.courses.toMutableList().apply { set(idx, updatedCourse) }
+            val updatedSchedule = curSchedule.copy(courses = nextCourses)
+            withContext(Dispatchers.IO) { container.cache.save(updatedSchedule) }
+            _state.update { it.copy(schedule = updatedSchedule) }
+            refreshWidgets()
+        }
+    }
+
+    /**
+     * 更新手动课程或把单节课程替换为新排课结果（用于从详情进入画布编辑后保存）。
+     */
+    fun replaceCourseWithCustom(
+        oldCourse: com.fengkao.timetable.data.model.CourseBlock,
+        newCourses: List<com.fengkao.timetable.data.model.CustomCourse>,
+    ) = viewModelScope.launch {
+        if (newCourses.isEmpty()) return@launch
+        if (oldCourse.isCustom) {
+            val s = container.settings.first()
+            val match = s.customCourses.firstOrNull { it.toCourseBlock() == oldCourse }
+                ?: s.customCourses.firstOrNull {
+                    it.name == oldCourse.name && it.dayOfWeek == oldCourse.dayOfWeek &&
+                        it.startPeriod == oldCourse.startPeriod && it.endPeriod == oldCourse.endPeriod
+                }
+            if (match != null) {
+                container.settings.replaceCustomCourse(match, newCourses.first())
+                newCourses.drop(1).forEach { container.settings.addCustomCourse(it) }
+            } else {
+                newCourses.forEach { container.settings.addCustomCourse(it) }
+            }
+            reloadSettings()
+        } else {
+            val curSchedule = _state.value.schedule
+            if (curSchedule != null) {
+                val idx = curSchedule.courses.indexOfFirst { it == oldCourse }
+                    .takeIf { it >= 0 }
+                    ?: curSchedule.courses.indexOfFirst { it.stableKey == oldCourse.stableKey }
+                if (idx >= 0) {
+                    val nextCourses = curSchedule.courses.toMutableList().apply { removeAt(idx) }
+                    val updatedSchedule = curSchedule.copy(courses = nextCourses)
+                    withContext(Dispatchers.IO) { container.cache.save(updatedSchedule) }
+                    _state.update { it.copy(schedule = updatedSchedule) }
+                }
+            }
+            newCourses.forEach { container.settings.addCustomCourse(it) }
+            reloadSettings()
+        }
+    }
+
+    /**
+     * 删除任意课表模块（兼容手动课程与教务缓存课程）。
+     */
+    fun deleteCourse(course: com.fengkao.timetable.data.model.CourseBlock) = viewModelScope.launch {
+        if (course.isCustom) {
+            val s = container.settings.first()
+            val match = s.customCourses.firstOrNull { it.toCourseBlock() == course }
+                ?: s.customCourses.firstOrNull {
+                    it.name == course.name && it.dayOfWeek == course.dayOfWeek &&
+                        it.startPeriod == course.startPeriod && it.endPeriod == course.endPeriod
+                } ?: return@launch
+            container.settings.removeCustomCourse(match)
+            reloadSettings()
+        } else {
+            val curSchedule = _state.value.schedule ?: return@launch
+            val idx = curSchedule.courses.indexOfFirst { it == course }
+                .takeIf { it >= 0 }
+                ?: curSchedule.courses.indexOfFirst { it.stableKey == course.stableKey }
+            if (idx < 0) return@launch
+            val nextCourses = curSchedule.courses.toMutableList().apply { removeAt(idx) }
+            val updatedSchedule = curSchedule.copy(courses = nextCourses)
+            withContext(Dispatchers.IO) { container.cache.save(updatedSchedule) }
+            _state.update { it.copy(schedule = updatedSchedule) }
+            refreshWidgets()
+        }
+    }
+
     /** 恢复全部被隐藏的课程 */
     fun restoreAllCourses() {
         viewModelScope.launch {

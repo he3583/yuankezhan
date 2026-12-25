@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -35,11 +39,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -183,12 +193,20 @@ fun ScheduleGrid(
     includeHeader: Boolean = true,
     scrollPxProvider: () -> Int = { 0 },
     onSlotClick: (ScheduleSlotGroup) -> Unit,
+    onMoveCourse: ((CourseBlock, Int, Int, Int) -> Unit)? = null,
+    onDeleteCourse: ((CourseBlock) -> Unit)? = null,
+    onEmptyLongPress: ((Int, Int) -> Unit)? = null,
+    deleteZoneBoundsProvider: (() -> Rect?)? = null,
+    onDraggingChange: ((Boolean) -> Unit)? = null,
+    onOverDeleteZoneChange: ((Boolean) -> Unit)? = null,
+    onDragHintChange: ((String?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val shownDays = if (showWeekend) 1..7 else 1..5
     val maxPeriod = maxOf(10, weekCourses.maxOfOrNull { it.endPeriod } ?: 10)
     val narrow = shownDays.last > 5
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(1f) }
     val gridTopPx = with(density) { 172.dp.toPx() }
     val rowHeightPx = with(density) { RowHeight.toPx() }
@@ -196,6 +214,31 @@ fun ScheduleGrid(
         weekCourses.groupBy { it.dayOfWeek }.mapValues { (_, list) -> groupDayConflicts(list) }
     }
     val gridLineColor = GridLine
+
+    var columnsBounds by remember { mutableStateOf<Rect?>(null) }
+    var draggingCourse by remember { mutableStateOf<CourseBlock?>(null) }
+    var dragTargetSlot by remember { mutableStateOf<ArrangeSlot?>(null) }
+    var overDeleteZone by remember { mutableStateOf(false) }
+
+    fun finishDrag(commit: Boolean) {
+        val course = draggingCourse
+        val target = dragTargetSlot
+        val shouldDelete = overDeleteZone
+        draggingCourse = null
+        dragTargetSlot = null
+        overDeleteZone = false
+        onDraggingChange?.invoke(false)
+        onOverDeleteZoneChange?.invoke(false)
+        onDragHintChange?.invoke(null)
+        if (!commit || course == null) return
+        if (shouldDelete) {
+            onDeleteCourse?.invoke(course)
+        } else if (target != null &&
+            (target.day != course.dayOfWeek || target.start != course.startPeriod || target.end != course.endPeriod)
+        ) {
+            onMoveCourse?.invoke(course, target.day, target.start, target.end)
+        }
+    }
 
     Column(modifier) {
         if (includeHeader) {
@@ -224,6 +267,26 @@ fun ScheduleGrid(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .onGloballyPositioned { columnsBounds = it.boundsInRoot() }
+                        .then(
+                            if (draft == null && onEmptyLongPress != null) {
+                                Modifier.pointerInput(shownDays, maxPeriod, rowHeightPx) {
+                                    detectTapGestures(
+                                        onLongPress = { pos ->
+                                            val colW = size.width.toFloat() / shownDays.count()
+                                            if (colW <= 0f) return@detectTapGestures
+                                            val day = (pos.x / colW).toInt() + shownDays.first
+                                            val period = (pos.y / rowHeightPx).toInt() + 1
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onEmptyLongPress(
+                                                day.coerceIn(shownDays.first, shownDays.last),
+                                                period.coerceIn(1, maxPeriod),
+                                            )
+                                        }
+                                    )
+                                }
+                            } else Modifier
+                        )
                         .drawWithCache {
                             val strokeW = 0.5.dp.toPx()
                             val ys = FloatArray(maxPeriod) { idx -> (idx + 1) * rowHeightPx - strokeW * 0.5f }
@@ -253,6 +316,77 @@ fun ScheduleGrid(
                                     ((group.endPeriod - group.startPeriod + 1) * RowHeight.value).dp - 5.dp
                                 val isHighlighted = isToday && highlightCourseKey != null &&
                                     group.courses.any { it.stableKey == highlightCourseKey }
+                                val isBeingDragged = draggingCourse == group.primary
+                                var cardRootPos by remember(group.primary.stableKey) { mutableStateOf(Offset.Zero) }
+                                val dragMod = if (draft == null && onMoveCourse != null) {
+                                    Modifier
+                                        .onGloballyPositioned { cardRootPos = it.positionInRoot() }
+                                        .pointerInput(group.primary, shownDays, maxPeriod, rowHeightPx) {
+                                            val course = group.primary
+                                            val duration = (course.endPeriod - course.startPeriod).coerceAtLeast(0)
+                                            var curPointer = Offset.Zero
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { startOffset ->
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    curPointer = cardRootPos + startOffset
+                                                    draggingCourse = course
+                                                    dragTargetSlot = ArrangeSlot(
+                                                        course.dayOfWeek,
+                                                        course.startPeriod,
+                                                        course.endPeriod,
+                                                    )
+                                                    overDeleteZone = false
+                                                    onDraggingChange?.invoke(true)
+                                                    onOverDeleteZoneChange?.invoke(false)
+                                                    onDragHintChange?.invoke(
+                                                        "拖动调整《${course.name}》· 拖到底部可删除"
+                                                    )
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    curPointer += dragAmount
+                                                    val delBounds = deleteZoneBoundsProvider?.invoke()
+                                                    val inDelete = delBounds?.contains(curPointer) == true
+                                                    if (inDelete) {
+                                                        if (!overDeleteZone) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        }
+                                                        overDeleteZone = true
+                                                        onOverDeleteZoneChange?.invoke(true)
+                                                        onDragHintChange?.invoke("松手删除《${course.name}》")
+                                                    } else {
+                                                        overDeleteZone = false
+                                                        onOverDeleteZoneChange?.invoke(false)
+                                                        val bounds = columnsBounds
+                                                        if (bounds != null && bounds.width > 0f) {
+                                                            val relX = (curPointer.x - bounds.left).coerceIn(0f, bounds.width - 1f)
+                                                            val colW = bounds.width / shownDays.count()
+                                                            val newDay = ((relX / colW).toInt() + shownDays.first)
+                                                                .coerceIn(shownDays.first, shownDays.last)
+                                                            val relY = (curPointer.y - bounds.top).coerceIn(0f, bounds.height - 1f)
+                                                            val centerPeriod = (relY / rowHeightPx).toInt() + 1
+                                                            val newStart = (centerPeriod - duration / 2)
+                                                                .coerceIn(1, (maxPeriod - duration).coerceAtLeast(1))
+                                                            val newEnd = (newStart + duration).coerceAtMost(maxPeriod)
+                                                            val prevSlot = dragTargetSlot
+                                                            val nextSlot = ArrangeSlot(newDay, newStart, newEnd)
+                                                            if (prevSlot != nextSlot) {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                dragTargetSlot = nextSlot
+                                                            }
+                                                            val span = if (newStart == newEnd) "${newStart}节" else "${newStart}-${newEnd}节"
+                                                            onDragHintChange?.invoke(
+                                                                "松手移至 周${DAY_CHARS[(newDay - 1).coerceIn(0, 6)]} $span"
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                onDragEnd = { finishDrag(commit = true) },
+                                                onDragCancel = { finishDrag(commit = false) },
+                                            )
+                                        }
+                                } else Modifier
+
                                 CourseCard(
                                     group = group,
                                     narrow = narrow,
@@ -261,8 +395,37 @@ fun ScheduleGrid(
                                     modifier = Modifier
                                         .offset(y = top)
                                         .height(cardHeight)
-                                        .padding(horizontal = 2.5.dp),
+                                        .padding(horizontal = 2.5.dp)
+                                        .then(dragMod)
+                                        .alpha(if (isBeingDragged) 0.30f else 1f),
                                     onClick = { onSlotClick(group) },
+                                )
+                            }
+                            val activeDrag = draggingCourse
+                            val targetSlot = dragTargetSlot
+                            if (activeDrag != null && targetSlot != null && !overDeleteZone && targetSlot.day == day) {
+                                val top = ((targetSlot.start - 1) * RowHeight.value).dp + 2.5.dp
+                                val cardHeight =
+                                    ((targetSlot.end - targetSlot.start + 1) * RowHeight.value).dp - 5.dp
+                                val hasOtherConflict = dayGroups[day].orEmpty().any { g ->
+                                    g.courses.any {
+                                        it != activeDrag &&
+                                            !(targetSlot.end < it.startPeriod || targetSlot.start > it.endPeriod)
+                                    }
+                                }
+                                GhostCard(
+                                    title = activeDrag.name,
+                                    place = activeDrag.place,
+                                    day = targetSlot.day,
+                                    start = targetSlot.start,
+                                    end = targetSlot.end,
+                                    conflict = hasOtherConflict,
+                                    active = true,
+                                    narrow = narrow,
+                                    modifier = Modifier
+                                        .offset(y = top)
+                                        .height(cardHeight)
+                                        .padding(horizontal = 2.5.dp),
                                 )
                             }
                             draft?.slots?.forEachIndexed { index, slot ->

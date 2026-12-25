@@ -116,21 +116,26 @@ class ArrangeState(
     termWeeks: Int,
     prefillName: String = "",
     prefillPlace: String = "",
+    prefillTeacher: String = "",
     prefillSlots: List<ArrangeSlot> = listOf(ArrangeSlot(1, 1, 2)),
     prefillWeek: Int? = null,
+    prefillStartWeek: Int? = null,
+    prefillEndWeek: Int? = null,
+    prefillOddOnly: Boolean = false,
+    prefillEvenOnly: Boolean = false,
 ) {
     val allCourses: List<CourseBlock> = courses
     val totalWeeks: Int = termWeeks
 
     var name by mutableStateOf(prefillName)
     var place by mutableStateOf(prefillPlace)
-    var teacher by mutableStateOf("")
+    var teacher by mutableStateOf(prefillTeacher)
     var slots by mutableStateOf(prefillSlots.ifEmpty { listOf(ArrangeSlot(1, 1, 2)) })
     var activeIndex by mutableStateOf(0)
-    var startWeek by mutableStateOf(prefillWeek ?: 1)
-    var endWeek by mutableStateOf(prefillWeek ?: termWeeks)
-    var oddOnly by mutableStateOf(false)
-    var evenOnly by mutableStateOf(false)
+    var startWeek by mutableStateOf(prefillStartWeek ?: prefillWeek ?: 1)
+    var endWeek by mutableStateOf(prefillEndWeek ?: prefillWeek ?: termWeeks)
+    var oddOnly by mutableStateOf(prefillOddOnly)
+    var evenOnly by mutableStateOf(prefillEvenOnly)
     var weekAnchor by mutableStateOf<Int?>(null)
     var showWeekPick by mutableStateOf(false)
 

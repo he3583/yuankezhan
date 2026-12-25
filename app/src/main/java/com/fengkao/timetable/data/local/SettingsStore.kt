@@ -342,6 +342,18 @@ class SettingsStore(private val context: Context) {
         else p[Keys.customCourses] = json.encodeToString(CUSTOM_COURSE_LIST_SERIALIZER, next)
     }
 
+    /** 替换指定手动课程（只替换第一条匹配项，保留其余同属性副本） */
+    suspend fun replaceCustomCourse(
+        old: com.fengkao.timetable.data.model.CustomCourse,
+        updated: com.fengkao.timetable.data.model.CustomCourse,
+    ) = context.dataStore.edit { p ->
+        val cur = runCatching { json.decodeFromString(CUSTOM_COURSE_LIST_SERIALIZER, p[Keys.customCourses] ?: "[]") }
+            .getOrDefault(emptyList())
+        val idx = cur.indexOfFirst { it == old }
+        val next = if (idx >= 0) cur.toMutableList().apply { set(idx, updated) } else cur + updated
+        p[Keys.customCourses] = json.encodeToString(CUSTOM_COURSE_LIST_SERIALIZER, next)
+    }
+
     /** 设置事务占用列表（空闲时间块分析用；空列表则清除 key） */
     suspend fun setBusyBlocks(list: List<BusyBlock>) = context.dataStore.edit {
         if (list.isEmpty()) it.remove(Keys.busyBlocks)

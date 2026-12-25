@@ -2,15 +2,20 @@ package com.fengkao.timetable.ui.schedule
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,9 +39,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import com.fengkao.timetable.ui.theme.AppIcons
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -56,9 +65,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -84,6 +97,7 @@ import com.fengkao.timetable.ui.theme.CoursePalette
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.IsDark
+import com.fengkao.timetable.ui.theme.SignalError
 import com.fengkao.timetable.ui.theme.NativeAccountCircleButton
 import com.fengkao.timetable.ui.theme.NativeGlassCircleButton
 import com.fengkao.timetable.ui.theme.NativeGlassPanel
@@ -147,9 +161,14 @@ fun ScheduleScreen(
     var detailCourse by remember { mutableStateOf<CourseBlock?>(null) }
     var conflictGroup by remember { mutableStateOf<ScheduleSlotGroup?>(null) }
     var arrange by remember { mutableStateOf<ArrangeState?>(null) }
+    var editingCourse by remember { mutableStateOf<CourseBlock?>(null) }
+    var isDraggingCourse by remember { mutableStateOf(false) }
+    var overDeleteZone by remember { mutableStateOf(false) }
+    var dragHint by remember { mutableStateOf<String?>(null) }
+    var deleteZoneBounds by remember { mutableStateOf<Rect?>(null) }
 
     val setArrangeMode = LocalArrangeMode.current
-    LaunchedEffect(arrange != null) { setArrangeMode(arrange != null) }
+    LaunchedEffect(arrange != null || isDraggingCourse) { setArrangeMode(arrange != null || isDraggingCourse) }
 
     val courses = remember(state.schedule, settings.customCourses) {
         (state.schedule?.courses.orEmpty()) + settings.customCourses.map { it.toCourseBlock() }
@@ -236,14 +255,15 @@ fun ScheduleScreen(
                 }
             }
 
-            // 课表主体：透明直接浮在氛围画布上，支持左右拖曳切周
+            // 课表主体：透明直接浮在氛围画布上，支持左右拖曳切周、长按课程拖动/删除、长按空白格添加
             Box(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .then(
-                        if (arrange == null) Modifier.pointerDragWeekSwitch { delta -> viewModel.changeWeek(delta) }
-                        else Modifier
+                        if (arrange == null && !isDraggingCourse) {
+                            Modifier.pointerDragWeekSwitch { delta -> viewModel.changeWeek(delta) }
+                        } else Modifier
                     )
             ) {
                 WeekAnimatedGrid(
@@ -264,22 +284,124 @@ fun ScheduleScreen(
                         )
                     },
                     onSlotClick = { group ->
-                        if (arrange == null) {
+                        if (arrange == null && !isDraggingCourse) {
                             if (group.hasConflict) conflictGroup = group else detailCourse = group.primary
                         }
                     },
+                    onMoveCourse = { course, newDay, newStart, newEnd ->
+                        viewModel.moveCourse(course, newDay, newStart, newEnd)
+                        val span = if (newStart == newEnd) "${newStart}节" else "${newStart}-${newEnd}节"
+                        Toast.makeText(
+                            context,
+                            "已移动《${course.name}》到 周${DAY_NAMES[newDay - 1].removePrefix("周")} $span",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    onDeleteCourse = { course ->
+                        viewModel.deleteCourse(course)
+                        Toast.makeText(context, "已删除《${course.name}》", Toast.LENGTH_SHORT).show()
+                    },
+                    onEmptyLongPress = { day, period ->
+                        editingCourse = null
+                        val end = (period + 1).coerceAtMost(12)
+                        arrange = ArrangeState(
+                            courses = courses,
+                            termWeeks = settings.termWeeks,
+                            prefillSlots = listOf(ArrangeSlot(day, period, end)),
+                        )
+                    },
+                    deleteZoneBoundsProvider = { deleteZoneBounds },
+                    onDraggingChange = { isDraggingCourse = it },
+                    onOverDeleteZoneChange = { overDeleteZone = it },
+                    onDragHintChange = { dragHint = it },
                 )
 
                 if (courses.isEmpty() && arrange == null) {
                     EmptyScheduleOverlay(
                         onImportClick = { showJwxtImport = true },
                         onAddCustomClick = {
+                            editingCourse = null
                             arrange = buildArrangeState(null, courses, settings.termWeeks, termStart)
                         },
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(horizontal = 28.dp),
                     )
+                }
+
+                // 拖动课程时的顶部液态玻璃提示胶囊
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isDraggingCourse && !dragHint.isNullOrBlank(),
+                    enter = fadeIn(tween(150)) + slideInVertically { -it / 2 },
+                    exit = fadeOut(tween(150)) + slideOutVertically { -it / 2 },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp),
+                ) {
+                    NativeGlassPanel(
+                        corner = 999.dp,
+                        clear = true,
+                        fill = if (overDeleteZone) SignalError else null,
+                    ) {
+                        Text(
+                            text = dragHint.orEmpty(),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (overDeleteZone) Color.White else InkDark,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                // 拖动课程时的底部液态玻璃删除区
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isDraggingCourse,
+                    enter = fadeIn(tween(160)) + slideInVertically { it },
+                    exit = fadeOut(tween(160)) + slideOutVertically { it },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 28.dp, vertical = 18.dp),
+                ) {
+                    val zoneScale by animateFloatAsState(
+                        targetValue = if (overDeleteZone) 1.06f else 1f,
+                        label = "deleteZoneScale",
+                    )
+                    NativeGlassPanel(
+                        corner = 24.dp,
+                        fill = SignalError.copy(alpha = if (overDeleteZone) 0.92f else 0.72f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scale(zoneScale)
+                            .border(
+                                width = if (overDeleteZone) 1.5.dp else 1.dp,
+                                color = Color.White.copy(alpha = if (overDeleteZone) 0.75f else 0.42f),
+                                shape = RoundedCornerShape(24.dp),
+                            )
+                            .onGloballyPositioned { deleteZoneBounds = it.boundsInRoot() },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.DeleteOutline,
+                                contentDescription = "删除课程",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (overDeleteZone) "松手立即删除课程" else "拖到此处删除课程",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -288,11 +410,22 @@ fun ScheduleScreen(
                 ArrangePanel(
                     state = a,
                     periodTimes = pts,
-                    onCancel = { arrange = null },
-                    onSave = {
-                        a.build().forEach { viewModel.addCustomCourse(it) }
+                    onCancel = {
                         arrange = null
-                        Toast.makeText(context, "已排入课表：${a.name.trim()}", Toast.LENGTH_SHORT).show()
+                        editingCourse = null
+                    },
+                    onSave = {
+                        val editing = editingCourse
+                        val built = a.build()
+                        if (editing != null) {
+                            viewModel.replaceCourseWithCustom(editing, built)
+                            Toast.makeText(context, "已更新课程：${a.name.trim()}", Toast.LENGTH_SHORT).show()
+                        } else {
+                            built.forEach { viewModel.addCustomCourse(it) }
+                            Toast.makeText(context, "已排入课表：${a.name.trim()}", Toast.LENGTH_SHORT).show()
+                        }
+                        arrange = null
+                        editingCourse = null
                     },
                 )
             }
@@ -318,6 +451,7 @@ fun ScheduleScreen(
                     NativeInsetDivider(startPadding = 48.dp)
                     PlusAction(AppIcons.Outlined.Checkroom, "手动添加课程") {
                         showPlusSheet = false
+                        editingCourse = null
                         arrange = buildArrangeState(null, courses, settings.termWeeks, termStart)
                     }
                     NativeInsetDivider(startPadding = 48.dp)
@@ -477,11 +611,8 @@ fun ScheduleScreen(
                     Toast.makeText(context, "已隐藏《${course.name}》，可在设置中恢复", Toast.LENGTH_SHORT).show()
                 },
                 onDeleteCustomCourse = { course ->
-                    val match = settings.customCourses.firstOrNull { it.toCourseBlock() == course }
-                    if (match != null) {
-                        viewModel.removeCustomCourse(match)
-                        Toast.makeText(context, "已删除手动课程《${course.name}》", Toast.LENGTH_SHORT).show()
-                    }
+                    viewModel.deleteCourse(course)
+                    Toast.makeText(context, "已删除《${course.name}》", Toast.LENGTH_SHORT).show()
                 },
             )
         }
@@ -494,6 +625,26 @@ fun ScheduleScreen(
             state = state,
             viewModel = viewModel,
             onDismiss = { detailCourse = null },
+            onEditCourse = { target ->
+                detailCourse = null
+                editingCourse = target
+                val minWeek = target.weeks.minOrNull() ?: 1
+                val maxWeek = target.weeks.maxOrNull() ?: settings.termWeeks
+                val oddOnly = target.weeks.isNotEmpty() && target.weeks.all { it % 2 == 1 } && target.weeks.size < (maxWeek - minWeek + 1)
+                val evenOnly = target.weeks.isNotEmpty() && target.weeks.all { it % 2 == 0 } && target.weeks.size < (maxWeek - minWeek + 1)
+                arrange = ArrangeState(
+                    courses = courses.filterNot { it == target },
+                    termWeeks = settings.termWeeks,
+                    prefillName = target.name,
+                    prefillPlace = target.place,
+                    prefillTeacher = target.teacher,
+                    prefillSlots = listOf(ArrangeSlot(target.dayOfWeek, target.startPeriod, target.endPeriod)),
+                    prefillStartWeek = minWeek,
+                    prefillEndWeek = maxWeek,
+                    prefillOddOnly = oddOnly,
+                    prefillEvenOnly = evenOnly,
+                )
+            },
         )
     }
 }
@@ -505,11 +656,13 @@ internal fun CourseDetailHost(
     state: MainUiState,
     viewModel: MainViewModel,
     onDismiss: () -> Unit,
+    onEditCourse: ((CourseBlock) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var noteEditor by remember(course.stableKey) { mutableStateOf<CourseNote?>(null) }
     var noteEditorOpen by remember(course.stableKey) { mutableStateOf(false) }
     var noteView by remember(course.stableKey) { mutableStateOf<CourseNote?>(null) }
+    var confirmDelete by remember(course.stableKey) { mutableStateOf(false) }
     val courseNotes = state.courseNotes.filter { it.course == course.name }
 
     if (!noteEditorOpen && noteView == null) {
@@ -518,12 +671,35 @@ internal fun CourseDetailHost(
             periodTimes = state.settings.periodTimes(),
             notes = courseNotes,
             onDismiss = onDismiss,
+            onEditCourse = onEditCourse?.let { cb -> { cb(course) } },
+            onDeleteCourse = { confirmDelete = true },
             onAddNote = {
                 noteEditor = null
                 noteEditorOpen = true
             },
             onOpenNote = { noteView = it },
             onToggleNoteDone = { viewModel.setCourseNoteDone(it.id, !it.done) },
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除课程", fontWeight = FontWeight.SemiBold, color = InkDark) },
+            text = { Text("确定要从课表中删除《${course.name}》吗？", color = InkMid) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        viewModel.deleteCourse(course)
+                        onDismiss()
+                        Toast.makeText(context, "已删除《${course.name}》", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("删除", color = SignalError, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消", color = InkMid) }
+            },
+            containerColor = SheetColor,
         )
     }
     noteView?.let { viewed ->
@@ -574,6 +750,13 @@ private fun WeekAnimatedGrid(
     highlightCourseKey: String?,
     draft: GridDraft? = null,
     onSlotClick: (ScheduleSlotGroup) -> Unit,
+    onMoveCourse: ((CourseBlock, Int, Int, Int) -> Unit)? = null,
+    onDeleteCourse: ((CourseBlock) -> Unit)? = null,
+    onEmptyLongPress: ((Int, Int) -> Unit)? = null,
+    deleteZoneBoundsProvider: (() -> Rect?)? = null,
+    onDraggingChange: ((Boolean) -> Unit)? = null,
+    onOverDeleteZoneChange: ((Boolean) -> Unit)? = null,
+    onDragHintChange: ((String?) -> Unit)? = null,
 ) {
     val settings = state.settings
     AnimatedContent(
@@ -627,6 +810,13 @@ private fun WeekAnimatedGrid(
                     includeHeader = false,
                     scrollPxProvider = { listScroll.value },
                     onSlotClick = onSlotClick,
+                    onMoveCourse = onMoveCourse,
+                    onDeleteCourse = onDeleteCourse,
+                    onEmptyLongPress = onEmptyLongPress,
+                    deleteZoneBoundsProvider = deleteZoneBoundsProvider,
+                    onDraggingChange = onDraggingChange,
+                    onOverDeleteZoneChange = onOverDeleteZoneChange,
+                    onDragHintChange = onDragHintChange,
                 )
                 Spacer(Modifier.height(NativeSpace.BottomBarInset))
             }
@@ -828,6 +1018,8 @@ private fun CourseDetailSheet(
     periodTimes: List<PeriodTime>,
     notes: List<CourseNote>,
     onDismiss: () -> Unit,
+    onEditCourse: (() -> Unit)? = null,
+    onDeleteCourse: () -> Unit,
     onAddNote: () -> Unit,
     onOpenNote: (CourseNote) -> Unit,
     onToggleNoteDone: (CourseNote) -> Unit,
@@ -894,6 +1086,72 @@ private fun CourseDetailSheet(
                         )
                     }
                     if (idx < rows.lastIndex) NativeInsetDivider(startPadding = 16.dp)
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (onEditCourse != null) {
+                    NativeGlassPanel(
+                        corner = 16.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(onClick = onEditCourse),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "调整时间",
+                                tint = AccentAmber,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "调整时间 / 编辑",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = InkDark,
+                            )
+                        }
+                    }
+                }
+                NativeGlassPanel(
+                    corner = 16.dp,
+                    fill = SignalError.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onDeleteCourse),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.DeleteOutline,
+                            contentDescription = "删除课程",
+                            tint = SignalError,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "删除课程",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SignalError,
+                        )
+                    }
                 }
             }
 
